@@ -1,9 +1,9 @@
-import json
 import os
 import sys
 
-from aliyunsdkcore.client import AcsClient
-from aliyunsdkcore.request import CommonRequest
+from alibabacloud_esa20240910 import models as esa_models
+from alibabacloud_esa20240910.client import Client as EsaClient
+from alibabacloud_tea_openapi import models as open_api_models
 
 from cert_utils import (
     cert_paths,
@@ -44,30 +44,30 @@ def cert_label(cert_domain):
     return 'apex'
 
 
-def esa_request(client, action_name, **params):
-    request = CommonRequest()
-    request.set_accept_format('json')
-    request.set_domain('esa.cn-hangzhou.aliyuncs.com')
-    request.set_method('POST')
-    request.set_protocol_type('https')
-    request.set_version('2024-09-10')
-    request.set_action_name(action_name)
-    for name, value in params.items():
-        request.add_body_params(name, str(value))
+def create_esa_client(access_key_id, access_key_secret):
+    """Create the official ESA 2024-09-10 SDK client.
 
-    return json.loads(client.do_action_with_exception(request).decode('utf-8'))
+    The generated SDK chooses the HTTP method and parameter location for every
+    operation.  In particular, ListCertificates uses query parameters, unlike
+    SetCertificate, which sends certificate content in the request body.
+    """
+    config = open_api_models.Config(
+        access_key_id=access_key_id,
+        access_key_secret=access_key_secret,
+    )
+    config.endpoint = 'esa.cn-hangzhou.aliyuncs.com'
+    return EsaClient(config)
 
 
 def upload_esa_certificate(client, site_id, cert_name, cert, key):
-    return esa_request(
-        client,
-        'SetCertificate',
-        SiteId=site_id,
-        Type='upload',
-        Name=cert_name,
-        Certificate=cert,
-        PrivateKey=key,
+    request = esa_models.SetCertificateRequest(
+        site_id=site_id,
+        type='upload',
+        name=cert_name,
+        certificate=cert,
+        private_key=key,
     )
+    return client.set_certificate(request).body.request_id
 
 
 def list_esa_certificates(client, site_id):
@@ -75,22 +75,24 @@ def list_esa_certificates(client, site_id):
     page_number = 1
     certificates = []
     while True:
-        response = esa_request(
-            client,
-            'ListCertificates',
-            SiteId=site_id,
-            PageNumber=page_number,
-            PageSize=1000,
+        response = client.list_certificates(
+            esa_models.ListCertificatesRequest(
+                site_id=site_id,
+                page_number=page_number,
+                page_size=100,
+            )
         )
-        result = response.get('Result', [])
+        body = response.body
+        result = body.result or []
         certificates.extend(result)
-        if len(certificates) >= response.get('TotalCount', 0) or not result:
+        if len(certificates) >= body.total_count or not result:
             return certificates
         page_number += 1
 
 
 def delete_esa_certificate(client, site_id, certificate_id):
-    return esa_request(client, 'DeleteCertificate', SiteId=site_id, Id=certificate_id)
+    request = esa_models.DeleteCertificateRequest(site_id=site_id, id=certificate_id)
+    return client.delete_certificate(request).body.request_id
 
 
 def managed_name_prefix(cert_domain):
@@ -108,10 +110,9 @@ def remove_previous_managed_certificates(client, site_id, cert_domains):
     prefixes = tuple(managed_name_prefix(domain) for domain in cert_domains)
     removed = 0
     for certificate in list_esa_certificates(client, site_id):
-        name = certificate.get('Name', '')
-        if certificate.get('Type') != 'upload' or not name.startswith(prefixes):
+        if certificate.type != 'upload' or not (certificate.name or '').startswith(prefixes):
             continue
-        delete_esa_certificate(client, site_id, certificate['Id'])
+        delete_esa_certificate(client, site_id, certificate.id)
         removed += 1
     log(f'ESA: removed {removed} previous workflow-managed certificate(s) for site#{site_id}')
 
@@ -131,7 +132,7 @@ def main():
     bindings = parse_esa_bindings(bindings_raw)
     log(f'ESA: parsed {len(bindings)} site binding(s), {len(cert_domains)} cert(s) available')
 
-    client = AcsClient(access_key_id, access_key_secret, 'cn-hangzhou')
+    client = create_esa_client(access_key_id, access_key_secret)
     uploaded = 0
 
     for index, (site_id, hostnames) in enumerate(bindings, start=1):
@@ -150,10 +151,9 @@ def main():
             # acme.sh rotates the certificate material; a unique name prevents
             # ESA from rejecting a replacement as a duplicate.
             cert_name = f'{managed_name_prefix(cert_domain)}{os.urandom(6).hex()}'
-            response = upload_esa_certificate(client, site_id, cert_name, cert, key)
+            request_id = upload_esa_certificate(client, site_id, cert_name, cert, key)
             uploaded += 1
-            # Response is usually {"RequestId":"..."} — safe to print
-            log(f'ESA: uploaded {cert_label(cert_domain)} cert for site#{index}: {response}')
+            log(f'ESA: uploaded {cert_label(cert_domain)} cert for site#{index} (request={request_id})')
 
     log(f'ESA: done, uploaded {uploaded} certificate(s)')
 
