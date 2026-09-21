@@ -62,6 +62,7 @@ jobs:
 
     - name: Upload certificates to Alibaba Cloud ESA
       env:
+        PYTHONUNBUFFERED: '1'
         ALIYUN_ACCESS_KEY_ID: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
         ALIYUN_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
         # 格式: siteId:host1+host2,siteId2:host3
