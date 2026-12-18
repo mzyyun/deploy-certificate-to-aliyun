@@ -20,14 +20,49 @@
 
 ### 第二步：配置阿里云访问密钥（AK/SK）
 
-1. 登录[阿里云控制台](https://homenew.console.aliyun.com/)，进入 **访问控制 (RAM)** 页面
-2. 创建一个专用于此项目的用户（推荐）
-3. 为该用户授权以下策略权限：
-   - `AliyunDNSFullAccess`（DNS 验证）
-   - `AliyunCDNFullAccess`（CDN 证书部署）
-   - `AliyunESAFullAccess`（ESA 证书上传）
-   - `AliyunYundunCertFullAccess`（SSL 证书服务）
-4. 创建 **AccessKey (AK/SK)** 并妥善保存
+在[阿里云控制台](https://homenew.console.aliyun.com/)的 **访问控制 (RAM)** 中创建专用用户，创建自定义权限策略并绑定该用户。将下面的示例账号 ID、DNS 主域、CDN 加速域名和 ESA 站点 ID 替换为实际值，按需增减资源及语句。
+
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "alidns:DescribeDomainRecords",
+        "alidns:AddDomainRecord",
+        "alidns:DeleteDomainRecord"
+      ],
+      "Resource": ["acs:alidns::1234567890123456:domain/example.com"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["cdn:SetCdnDomainSSLCertificate"],
+      "Resource": [
+        "acs:cdn:*:1234567890123456:domain/example.com",
+        "acs:cdn:*:1234567890123456:domain/cdn.example.com"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["esa:ListCertificates", "esa:DeleteCertificate"],
+      "Resource": ["acs:esa:*:1234567890123456:site/123456789"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["esa:SetCertificate"],
+      "Resource": ["*"]
+    }
+  ]
+}
+```
+
+- DNS 权限用于 acme.sh 的 DNS-01 验证，资源填写阿里云托管的主域。权限覆盖该主域下的解析记录。
+- CDN 权限仅允许更新列出的加速域名证书。未使用 CDN 时可移除该语句。
+- ESA 查询和删除权限限定到站点 ID。根据阿里云授权文档，`SetCertificate` 仅支持全部资源，因此该操作使用 `*`，可影响账号下其他 ESA 站点。未使用 ESA 时可移除两条 ESA 语句。
+- 工作流直接上传证书内容，无需数字证书管理服务的全量权限。创建 AccessKey 后，将 AK/SK 保存到 GitHub Actions Secrets。
+
+参考 [DNS 授权](https://help.aliyun.com/zh/dns/api-alidns-2015-01-09-adddomainrecord)、[CDN 授权](https://help.aliyun.com/zh/cdn/developer-reference/api-cdn-2018-05-10-setcdndomainsslcertificate/) 和 [ESA 授权](https://help.aliyun.com/zh/edge-security-acceleration/esa/api-esa-2024-09-10-ram)。
 
 ### 第三步：ESA 前置处理（若曾用过 ESA 免费证书）
 
